@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <title>{{ resume.person.full_name }} — Resume</title>
+  <style>
+    @page { size: A4; margin: 1.5cm; }
+    body {
+      font-family: "Helvetica Neue", Arial, sans-serif;
+      font-size: 10.5pt;
+      line-height: 1.45;
+      color: #1a1a1a;
+    }
+    h1 { font-size: 20pt; margin: 0 0 4px; }
+    h2 {
+      font-size: 11pt;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      border-bottom: 1px solid #333;
+      margin: 18px 0 8px;
+      padding-bottom: 2px;
+    }
+    .subtitle { color: #444; margin-bottom: 8px; }
+    .contact { font-size: 9.5pt; color: #555; margin-bottom: 12px; }
+    .skills { display: flex; flex-wrap: wrap; gap: 6px; }
+    .skill {
+      background: #f0f4f8;
+      border-radius: 3px;
+      padding: 2px 8px;
+      font-size: 9pt;
+    }
+    .job { margin-bottom: 12px; }
+    .job-header { font-weight: bold; }
+    .job-meta { color: #666; font-size: 9.5pt; }
+    ul { margin: 4px 0 0 18px; padding: 0; }
+    li { margin-bottom: 3px; }
+    .project { margin-bottom: 8px; }
+    .summary { margin-bottom: 8px; }
+  </style>
+</head>
+<body>
+  <h1>{{ resume.person.full_name }}</h1>
+  <div class="subtitle">{{ resume.person.title }}</div>
+  <div class="contact">
+    {% if resume.person.email %}{{ resume.person.email }}{% endif %}
+    {% if resume.person.phone %} · {{ resume.person.phone }}{% endif %}
+    {% if resume.person.location %} · {{ resume.person.location }}{% endif %}
+  </div>
+
+  {% if resume.summary %}
+  <h2>Summary</h2>
+  <div class="summary">{{ resume.summary }}</div>
+  {% endif %}
+
+  {% if resume.skills %}
+  <h2>Skills</h2>
+  <div class="skills">
+    {% for skill in resume.skills %}
+    <span class="skill">{{ skill }}</span>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  {% if resume.experience %}
+  <h2>Experience</h2>
+  {% for job in resume.experience %}
+  <div class="job">
+    <div class="job-header">{{ job.position }} — {{ job.company }}</div>
+    <div class="job-meta">
+      {% if job.start_date %}{{ job.start_date }}{% endif %}
+      {% if job.end_date %} — {{ job.end_date }}{% elif job.is_current %} — настоящее время{% endif %}
+    </div>
+    {% if job.achievements %}
+    <ul>
+      {% for item in job.achievements %}
+      <li>{{ item }}</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </div>
+  {% endfor %}
+  {% endif %}
+
+  {% if resume.projects %}
+  <h2>Projects</h2>
+  {% for project in resume.projects %}
+  <div class="project">
+    <div class="job-header">
+      {{ project.name }}
+      {% if project.url %}<span style="font-weight:normal;color:#666;"> — {{ project.url }}</span>{% endif %}
+    </div>
+    {% if project.description %}<div>{{ project.description }}</div>{% endif %}
+    {% if project.highlights %}
+    <ul>
+      {% for h in project.highlights %}
+      <li>{{ h }}</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </div>
+  {% endfor %}
+  {% endif %}
+
+  {% if resume.education %}
+  <h2>Education</h2>
+  {% for edu in resume.education %}
+  <div>{{ edu.institution }}{% if edu.degree %}, {{ edu.degree }}{% endif %}{% if edu.year %} ({{ edu.year }}){% endif %}</div>
+  {% endfor %}
+  {% endif %}
+</body>
+</html>

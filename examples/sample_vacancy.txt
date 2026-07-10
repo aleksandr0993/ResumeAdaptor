@@ -1,0 +1,16 @@
+Data Scientist / ML Engineer with experience in building and deploying machine learning models.
+
+## Требования
+
+- Python, pandas, scikit-learn
+- PyTorch или TensorFlow
+- SQL, PostgreSQL
+- Docker, MLOps (MLflow, Airflow)
+- Опыт NLP / LLM — желательно
+- Spark — плюс
+
+## Задачи
+
+- Разработка и внедрение ML-моделей в продакшен
+- A/B тестирование моделей
+- Построение пайплайнов обработки данных
