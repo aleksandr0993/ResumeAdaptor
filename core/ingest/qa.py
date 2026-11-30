@@ -3,6 +3,7 @@ from __future__ import annotations
 from rich.console import Console
 from rich.prompt import Prompt
 
+from core.skill_names import contains_skill
 from core.models import EvidenceSource, QAResponse, Skill, SkillEvidence, SkillLevel
 
 console = Console()
@@ -34,9 +35,9 @@ def run_interactive_qa() -> tuple[list[Skill], list[QAResponse]]:
             skills.append(
                 Skill(
                     name=skill_name,
-                    level=SkillLevel.INTERMEDIATE,
-                    confirmed=True,
-                    evidence=[SkillEvidence(source=EvidenceSource.QA, description=f"Confirmed in Q&A: {question[:50]}...")],
+                    level=SkillLevel.UNKNOWN,
+                    confirmed=False,
+                    evidence=[SkillEvidence(source=EvidenceSource.INFERRED, description=f"Mention in Q&A: {question[:50]}...")],
                 )
             )
 
@@ -44,17 +45,17 @@ def run_interactive_qa() -> tuple[list[Skill], list[QAResponse]]:
         extra = Prompt.ask("[cyan]Дополнительный навык (или Enter для завершения)[/cyan]", default="")
         if not extra:
             break
-        level_str = Prompt.ask("Уровень (beginner/intermediate/advanced/expert)", default="intermediate")
+        level_str = Prompt.ask("Самооценка (unknown/beginner/intermediate/advanced/expert)", default="unknown")
         try:
             level = SkillLevel(level_str.lower())
         except ValueError:
-            level = SkillLevel.INTERMEDIATE
+            level = SkillLevel.UNKNOWN
         skills.append(
             Skill(
                 name=extra,
                 level=level,
-                confirmed=True,
-                evidence=[SkillEvidence(source=EvidenceSource.QA, description="Manually confirmed")],
+                confirmed=False,
+                evidence=[SkillEvidence(source=EvidenceSource.QA, description="Explicit self-report")],
             )
         )
 
@@ -68,5 +69,4 @@ def _extract_skills_from_answer(answer: str) -> list[str]:
         "Transformers", "AWS", "GCP", "Azure", "LangChain", "LLM", "MLOps",
         "PostgreSQL", "ClickHouse", "Kafka", "dbt", "LightGBM", "CatBoost",
     ]
-    answer_lower = answer.lower()
-    return [s for s in known if s.lower() in answer_lower]
+    return [s for s in known if contains_skill(answer, s)]

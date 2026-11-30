@@ -6,6 +6,7 @@ import uuid
 import httpx
 
 from core.config import Settings, get_settings
+from core.skill_names import contains_skill
 from core.models import (
     EvidenceSource,
     KnowledgeBase,
@@ -86,12 +87,12 @@ def fetch_github_profile(username: str | None = None, settings: Settings | None 
                 if skill_name not in skill_set:
                     skill_set[skill_name] = Skill(
                         name=skill_name,
-                        level=SkillLevel.INTERMEDIATE,
-                        confirmed=True,
+                        level=SkillLevel.UNKNOWN,
+                        confirmed=False,
                         evidence=[
                             SkillEvidence(
                                 source=EvidenceSource.GITHUB,
-                                description=f"Used in project {name}",
+                                description=f"Mentioned in repository metadata/README: {name}",
                                 url=url,
                             )
                         ],
@@ -100,7 +101,7 @@ def fetch_github_profile(username: str | None = None, settings: Settings | None 
                     skill_set[skill_name].evidence.append(
                         SkillEvidence(
                             source=EvidenceSource.GITHUB,
-                            description=f"Used in project {name}",
+                            description=f"Mentioned in repository metadata/README: {name}",
                             url=url,
                         )
                     )
@@ -118,9 +119,4 @@ def _infer_skills_from_text(text: str) -> list[str]:
         "AWS", "GCP", "Azure", "Git", "Linux", "R", "Java", "Scala", "ClickHouse",
         "Redis", "Kafka", "dbt", "Power BI", "Tableau", "LangChain", "LLM",
     ]
-    text_lower = text.lower()
-    found = []
-    for skill in known:
-        if skill.lower() in text_lower:
-            found.append(skill)
-    return found
+    return [skill for skill in known if contains_skill(text, skill)]

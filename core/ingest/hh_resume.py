@@ -66,8 +66,8 @@ def fetch_hh_resume(resume_id: str | None = None, client: HHClient | None = None
             kb.skills.append(
                 Skill(
                     name=name,
-                    level=SkillLevel.INTERMEDIATE,
-                    confirmed=True,
+                    level=SkillLevel.UNKNOWN,
+                    confirmed=False,
                     evidence=[SkillEvidence(source=EvidenceSource.HH_RESUME, description="Listed on hh.ru resume")],
                 )
             )

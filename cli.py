@@ -26,7 +26,9 @@ from core.knowledge_base import (
     save_knowledge_base,
 )
 from core.matcher import match_vacancy
-from core.models import Application, ApplicationStatus
+from core.models import (
+    Application, ApplicationStatus, AssessmentMode, EvidenceSource, Skill, SkillEvidence, SkillLevel,
+)
 from core.render.pdf import render_pdf
 from core.tailor import tailor_resume
 from core.vacancy import load_vacancy
@@ -105,7 +107,7 @@ def analyze(
     """Проанализировать вакансию и показать матчинг с базой опыта."""
     settings = get_settings()
     kb = load_knowledge_base(settings.knowledge_base_path)
-    if not kb.skills and not kb.experience:
+    if not kb.skills and not kb.experience and not kb.projects:
         console.print("[red]База опыта пуста. Сначала выполните: python cli.py ingest ...[/red]")
         raise typer.Exit(1)
 
@@ -116,24 +118,27 @@ def analyze(
     table.add_column("Навык")
     table.add_column("Важность")
     table.add_column("Статус")
-    table.add_column("Действие")
+    table.add_column("Подтверждённый уровень")
+    table.add_column("Основание")
 
+    labels = {"verified": "подтверждено", "partial": "частично", "declared": "самооценка", "mentioned": "упоминание", "unknown": "неизвестно"}
     for m in result.matches:
-        status = "✓ есть" if m.matched else "✗ нет"
-        action = "добавить" if m.will_add else ("—" if m.matched else "пропустить")
+        status = labels[m.status.value]
         table.add_row(
             m.requirement.skill,
             m.requirement.importance.value,
             status,
-            action,
+            m.verified_level.value,
+            "\n".join([m.reason] + m.evidence),
         )
 
     console.print(table)
     console.print(Panel(
-        f"Покрытие: [bold]{result.coverage_percent:.0f}%[/bold]\n"
+        f"Подтверждённое покрытие: [bold]{result.coverage_percent:.0f}%[/bold]\n"
+        f"Покрытие сведениями (не соответствие): {result.evidence_presence_percent:.0f}%\n"
         f"Must-have: {result.must_have_coverage * 100:.0f}%\n"
         f"Nice-to-have: {result.nice_to_have_coverage * 100:.0f}%\n"
-        f"Навыки к добавлению: {', '.join(result.skills_to_add) or '—'}",
+        f"Требуют проверки/развития: {', '.join(result.skills_to_develop) or '—'}",
         title="Итог",
     ))
 
@@ -215,11 +220,14 @@ def apply(
         raise typer.Exit(1)
 
     result = application.match_result
+    if result is None or result.coverage_version != 2:
+        console.print("[red]Устаревшая оценка навыков. Повторите tailor перед отправкой.[/red]")
+        raise typer.Exit(1)
     tailored = application.tailored_resume
     letter = application.cover_letter
 
     coverage_line = (
-        f"Покрытие: {result.coverage_percent:.0f}% (цель 70-80%)\n"
+        f"Подтверждённое покрытие: {result.coverage_percent:.0f}%\n"
         if result
         else "Покрытие: —\n"
     )
@@ -302,6 +310,52 @@ def apply(
         application.status = ApplicationStatus.FAILED
         save_application(application, settings)
         raise typer.Exit(1)
+
+
+@app.command("record-assessment")
+def record_assessment(
+    skill: str,
+    level: SkillLevel,
+    reference: str = typer.Option(..., "--reference", help="Ссылка/ID проверенной работы"),
+    description: str = typer.Option(..., "--description", help="Что проверено и кем"),
+    mode: AssessmentMode = typer.Option(..., "--mode"),
+):
+    """Record an already human-reviewed assessment, not a self-estimated level."""
+    if level == SkillLevel.UNKNOWN or mode == AssessmentMode.UNSPECIFIED or not all(
+        v.strip() for v in (skill, reference, description)
+    ):
+        console.print("[red]Нужны навык, проверенный уровень, режим и ссылка на проверку.[/red]")
+        raise typer.Exit(1)
+    settings = get_settings()
+    kb = load_knowledge_base(settings.knowledge_base_path)
+    merge_skills(kb, [Skill(name=skill, evidence=[SkillEvidence(
+        source=EvidenceSource.ASSESSMENT, verified_level=level, assessment_mode=mode,
+        reference=reference, description=description,
+    )])])
+    save_knowledge_base(kb, settings.knowledge_base_path)
+    console.print("Результат проверки записан. Оценка пересчитывается при analyze.")
+
+
+@app.command("record-work-evidence")
+def record_work_evidence(
+    skill: str,
+    reference: str = typer.Option(..., "--reference", help="Ссылка/ID проверенного опыта"),
+    description: str = typer.Option(..., "--description", help="Что проверено и кем"),
+    years: float = typer.Option(..., "--years", min=0),
+    commercial: bool = typer.Option(False, "--commercial"),
+):
+    """Record a human-verified duration and work context; does not verify skill level."""
+    import math
+    if not all(v.strip() for v in (skill, reference, description)) or not math.isfinite(years):
+        console.print("[red]Нужны навык, конечное число лет и ссылка на проверку.[/red]")
+        raise typer.Exit(1)
+    settings = get_settings()
+    kb = load_knowledge_base(settings.knowledge_base_path)
+    merge_skills(kb, [Skill(name=skill, evidence=[SkillEvidence(
+        source=EvidenceSource.WORK_VERIFICATION, verified_years=years, commercial=commercial,
+        reference=reference, description=description,
+    )])])
+    save_knowledge_base(kb, settings.knowledge_base_path)
 
 
 @app.command()
