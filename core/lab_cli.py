@@ -10,7 +10,7 @@ from core.config import get_settings
 from core.knowledge_base import load_knowledge_base, save_knowledge_base
 from core.lab import (
     Attempt, HumanReview, Role, confirm_skill, create_pack, current_match,
-    eligible_receipts, export_task, load_pack, next_task, review_attempt,
+    eligible_receipts, export_task, export_review_packet, load_pack, next_task, review_attempt,
     save_pack, submit_attempt,
 )
 from core.matcher import match_vacancy
@@ -67,7 +67,7 @@ def next_command(pack_id: str, output: Path = typer.Option(..., "--output")):
 
 
 @app.command("submit")
-def submit(pack_id: str, attempt_file: Path):
+def submit(pack_id: str, attempt_file: Path, review_output: Path = typer.Option(..., "--review-output")):
     """Import an untrusted attempt; does not change the knowledge base."""
     settings = get_settings()
     try:
@@ -75,9 +75,32 @@ def submit(pack_id: str, attempt_file: Path):
         attempt = Attempt.model_validate_json(attempt_file.read_text(encoding="utf-8"))
         submit_attempt(pack, attempt)
         save_pack(pack, settings.data_dir)
-        typer.echo("Попытка зарегистрирована, ожидает проверки. База навыков не изменена.")
+        export_review_packet(pack, review_output)
+        typer.echo(f"Попытка зарегистрирована, ожидает проверки: {review_output}. База навыков не изменена.")
     except (ValueError, OSError) as exc:
         _fail(exc)
+
+
+@app.command("review-packet")
+def review_packet(pack_id: str, output: Path = typer.Option(..., "--output")):
+    """Re-export the pending attempt packet if its first export was interrupted."""
+    settings = get_settings()
+    try:
+        export_review_packet(load_pack(settings.data_dir, pack_id), output)
+        typer.echo(str(output))
+    except (ValueError, OSError) as exc:
+        _fail(exc)
+
+
+@app.command("schema")
+def schema(output: Path = typer.Option(..., "--output")):
+    """Export model schemas for an authorized Skill Atlas native adapter."""
+    from core.lab import VERSION, Pack, Task, write_atomic
+    payload = {"schema_version": VERSION, "task": Task.model_json_schema(),
+               "attempt": Attempt.model_json_schema(), "human_review": HumanReview.model_json_schema(),
+               "vacancy_pack": Pack.model_json_schema()}
+    write_atomic(output, json.dumps(payload, ensure_ascii=False, indent=2))
+    typer.echo(str(output))
 
 
 @app.command("review")

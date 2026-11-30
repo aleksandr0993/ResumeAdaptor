@@ -5,7 +5,7 @@ from pathlib import Path
 
 from core.lab import (
     Attempt, HumanReview, Mode, Role, confirm_skill, create_pack, eligible_receipts,
-    export_task, load_pack, next_task, pack_path, review_attempt, save_pack, submit_attempt,
+    export_task, export_review_packet, load_pack, next_task, pack_path, review_attempt, save_pack, submit_attempt,
 )
 from core.matcher import match_vacancy
 from core.models import (
@@ -28,16 +28,17 @@ def attempt(task, mode=Mode.SOLO, answer=None):
         answer=answer or f"Unique synthetic work {task.task_id}", elapsed_minutes=10, self_confidence=50)
 
 
-def review(task, passed=True, independent=True, defense=True):
-    return HumanReview(pack_id=task.pack_id, task_id=task.task_id, reviewer="Human reviewer",
+def review(task, submitted, passed=True, independent=True, defense=True):
+    return HumanReview(pack_id=task.pack_id, task_id=task.task_id, attempt_fingerprint=submitted.fingerprint(), reviewer="Human reviewer",
         review_reference=f"review:{task.task_id}", criteria={c.id:passed for c in task.criteria},
         feedback="Reviewed artifact and explained results", independence_confirmed=independent, defense_passed=defense)
 
 
 def complete(pack, mode=Mode.SOLO, passed=True, answer=None, independent=True, defense=True):
     task = next_task(pack)
-    submit_attempt(pack, attempt(task, mode, answer))
-    return review_attempt(pack, review(task, passed, independent, defense))
+    submitted = attempt(task, mode, answer)
+    submit_attempt(pack, submitted)
+    return review_attempt(pack, review(task, submitted, passed, independent, defense))
 
 
 class LabTests(unittest.TestCase):
@@ -89,7 +90,7 @@ class LabTests(unittest.TestCase):
         self.assertEqual(t.stage, 0)
         self.assertTrue(t.repeated)
         submit_attempt(p, attempt(t))
-        self.assertFalse(review_attempt(p, review(t)).eligible_independent)
+        self.assertFalse(review_attempt(p, review(t, p.pending_attempt)).eligible_independent)
         self.assertEqual(next_task(p).stage, 1)
 
     def test_two_failures_stop_s0(self):
@@ -123,13 +124,17 @@ class LabTests(unittest.TestCase):
             next_task(p)
         with self.assertRaises(ValueError):
             submit_attempt(p, attempt(t))
-        bad = review(t)
+        bad = review(t, p.pending_attempt)
         bad.criteria.pop("functional")
         with self.assertRaises(ValueError):
             review_attempt(p, bad)
-        review_attempt(p, review(t))
+        valid = review(t, p.pending_attempt)
+        forged = valid.model_copy(update={"attempt_fingerprint": "different"})
         with self.assertRaises(ValueError):
-            review_attempt(p, review(t))
+            review_attempt(p, forged)
+        review_attempt(p, valid)
+        with self.assertRaises(ValueError):
+            review_attempt(p, valid)
 
     def test_commercial_requirements_remain(self):
         v = Vacancy(requirements=[VacancyRequirement(skill="Python", min_years=2, commercial_required=True)])
@@ -160,6 +165,26 @@ class LabTests(unittest.TestCase):
                 pack_path(root, "../etc")
             with self.assertRaises(ValueError):
                 Attempt.model_validate({**attempt(t).model_dump(), "schema_version": "v0"})
+
+    def test_review_packet_and_idempotent_confirmation(self):
+        p, kb = make_pack("Python"), KnowledgeBase()
+        t = next_task(p)
+        a = attempt(t)
+        submit_attempt(p, a)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "review.json"
+            export_review_packet(p, out)
+            data = json.loads(out.read_text())
+            self.assertEqual(data["kind"], "review_packet")
+            self.assertEqual(data["attempt_fingerprint"], a.fingerprint())
+            self.assertEqual(data["task_fingerprint"], t.fingerprint())
+        review_attempt(p, review(t, a))
+        complete(p)
+        confirm_skill(p, kb, "Python", SkillLevel.BEGINNER, "R", "Ref")
+        restored_kb = KnowledgeBase()
+        confirm_skill(p, restored_kb, "Python", SkillLevel.BEGINNER, "R", "Ref")
+        self.assertEqual(len(p.confirmations), 1)
+        self.assertEqual(match_vacancy(vacancy("Python"), restored_kb).coverage_percent, 100)
 
     def test_unjustified_level_rejected(self):
         p = make_pack("Python")

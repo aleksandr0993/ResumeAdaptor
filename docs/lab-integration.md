@@ -13,9 +13,9 @@ All session data is local under data/lab/ (ignored by Git). No remote upload, no
 
 Open lab/skill-atlas-bridge.html in a browser. Import task.json; choose Solo, Documentation, AI Engineering or Defense; complete the task without seeing a solution; export attempt.json.
 
-    python cli.py lab submit PACK_ID attempt.json
+    python cli.py lab submit PACK_ID attempt.json --review-output review_packet.json
 
-A human reviewer examines the actual artifact, checks each criterion and conducts a defense. The bridge can generate review JSON after importing the task and attempt. It is an entry form, not a reviewer or a test runner. Save review.json, then:
+A human reviewer examines the actual artifact, checks each criterion and conducts a defense. The bridge can generate review JSON after importing the task and the CLI-issued review_packet.json (includes the exact attempt fingerprint). It is an entry form, not a reviewer or a test runner. Save review.json, then:
 
     python cli.py lab review PACK_ID review.json
     python cli.py lab status PACK_ID
@@ -36,7 +36,8 @@ For a real vacancy use its hh.ru URL/text or the JSON cache produced by analyze.
 - schema_version: vel.skill-atlas.v1. Unknown versions/extra fields are rejected.
 - Task envelope: kind=task_envelope, task (role, skill, stage, prompt, context, inputs, constraints, expected_output, criteria, task_id, pack_id), task_fingerprint (SHA-256 of exact issued task JSON). No solution or KB is exported.
 - Attempt: kind=attempt, pack_id, task_id, task_fingerprint, mode, ai_used, ai_disclosure, answer, artifact_reference, elapsed_minutes, self_confidence, notes.
-- Review: kind=human_review, pack_id, task_id, reviewer, review_reference, criteria (boolean for every criterion ID), feedback, independence_confirmed, defense_passed.
+- Review packet: kind=review_packet, exact pending task and attempt with their fingerprints. Re-export using lab review-packet PACK_ID --output review_packet.json.
+- Review: kind=human_review, pack_id, task_id, attempt_fingerprint, reviewer, review_reference, criteria (boolean for every criterion ID), feedback, independence_confirmed, defense_passed.
 - Receipt: issued task + attempt + human review + pass and independent eligibility; stored locally in the pack.
 - Confirmation: explicit reviewer, reference, requested level and supporting task IDs; stored in pack and registered as an assessment in KB.
 
@@ -50,8 +51,8 @@ A task is eligible only when all criteria pass, a human attests independence and
 
 ## Hosted Skill Atlas handoff
 
-The local HTML bridge is deliberately small; it is not a second hosted cockpit. To connect the existing Site, use its source/import hook to accept the task envelope, render one task, bind attempt export to the fingerprint, and export a review separately. Do not convert a Site's self-assessment, completion count, imported record or AI-generated response into a human review. Keep personal attempts local or in the existing authorized private workspace.
+The local HTML bridge is deliberately small; it is not a second hosted cockpit. Generate JSON model schemas with python cli.py lab schema --output lab-schema.json. To connect the existing Site, use its source/import hook to accept the task envelope, render one task, bind attempt export to the fingerprint, and export a review separately. Do not convert a Site's self-assessment, completion count, imported record or AI-generated response into a human review. Keep personal attempts local or in the existing authorized private workspace.
 
 ## Scope / limitations
 
-Curated bank covers common Python, SQL, pandas, scikit-learn, Docker, Airflow, Spark, Kubernetes, FastAPI, MLflow, Git, LLM and A/B testing tasks across the three roles. Generic fallback requires a reviewer-specified task and cannot certify. Exercises are synthetic, manually reviewed and do not claim production/commercial experience. No automatic execution of arbitrary code, live Site update, interview-grade prediction, or automatic applications. Local JSON is single-operator storage; concurrent writers and cross-file transaction/recovery are not supported. Keep backups before changing the KB; if a KB write fails after a confirmation is saved, recover the confirmed record manually from the local pack before retrying.
+Curated bank covers common Python, SQL, pandas, scikit-learn, Docker, Airflow, Spark, Kubernetes, FastAPI, MLflow, Git, LLM and A/B testing tasks across the three roles. Generic fallback requires a reviewer-specified task and cannot certify. Exercises are synthetic, manually reviewed and do not claim production/commercial experience. No automatic execution of arbitrary code, live Site update, interview-grade prediction, or automatic applications. Local JSON is single-operator storage; concurrent writers and cross-file transaction/recovery are not supported. Keep backups before changing the KB; if a KB write fails after a confirmation is saved, retry the same confirm with the same reviewer and reference; the original decision is reused.

@@ -16,7 +16,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from core.lab_bank import task_spec
 from core.matcher import match_vacancy
@@ -116,7 +116,7 @@ class Attempt(StrictModel):
     task_id: str
     task_fingerprint: str
     mode: Mode
-    ai_used: bool
+    ai_used: StrictBool
     ai_disclosure: str
     answer: str = ""
     artifact_reference: str = ""
@@ -134,6 +134,9 @@ class Attempt(StrictModel):
         if self.mode == Mode.AI_ENGINEERING and not self.ai_used:
             raise ValueError("AI engineering mode must disclose AI usage")
 
+    def fingerprint(self) -> str:
+        return digest(self.model_dump_json())
+
     def artifact_keys(self) -> set[str]:
         return {digest(s.strip()) for s in (self.answer, self.artifact_reference) if s.strip()}
 
@@ -143,12 +146,13 @@ class HumanReview(StrictModel):
     kind: Literal["human_review"] = "human_review"
     pack_id: str
     task_id: str
+    attempt_fingerprint: str
     reviewer: str
     review_reference: str
-    criteria: dict[str, bool]
+    criteria: dict[str, StrictBool]
     feedback: str
-    independence_confirmed: bool
-    defense_passed: bool
+    independence_confirmed: StrictBool
+    defense_passed: StrictBool
 
     def validate_for(self, task: Task) -> None:
         if not all(s.strip() for s in (self.reviewer, self.review_reference, self.feedback)):
@@ -255,8 +259,10 @@ def review_attempt(pack: Pack, review: HumanReview) -> Receipt:
     task, attempt = pack.active_task, pack.pending_attempt
     if not task or not attempt:
         raise ValueError("Submit a task attempt first")
-    if (review.pack_id, review.task_id) != (pack.id, task.task_id):
-        raise ValueError("Review does not match the pending task")
+    if (review.pack_id, review.task_id, review.attempt_fingerprint) != (
+        pack.id, task.task_id, attempt.fingerprint()
+    ):
+        raise ValueError("Review is not bound to the exact pending attempt")
     review.validate_for(task)
     passed = all(review.criteria.values())
     reused = any(attempt.artifact_keys() & r.attempt.artifact_keys() for r in pack.receipts)
@@ -321,9 +327,12 @@ def confirm_skill(
     exact = gap.requirement.skill
     previous = next((c for c in reversed(pack.confirmations) if normalize_skill(c.skill) == normalize_skill(exact)), None)
     task_ids = [r.task.task_id for r in receipts]
-    if previous and previous.level == level and previous.task_ids == task_ids:
-        raise ValueError("These receipts already support the recorded adjudication")
-    conf = Confirmation(skill=exact, level=level, reviewer=reviewer, reference=reference, task_ids=task_ids)
+    # Retrying the identical adjudication after a partial disk write is safe.
+    same_decision = bool(previous and previous.level == level and previous.task_ids == task_ids
+                         and previous.reviewer == reviewer and previous.reference == reference)
+    conf = previous if same_decision else Confirmation(
+        skill=exact, level=level, reviewer=reviewer, reference=reference, task_ids=task_ids
+    )
     # Stable per-pack reference: supersede only an earlier decision of this very pack.
     # Preserve the decision history in pack.confirmations and never remove external evidence.
     record_ref = f"vel:{pack.id}:{digest(normalize_skill(exact))[:16]}"
@@ -338,7 +347,8 @@ def confirm_skill(
             e.source == EvidenceSource.ASSESSMENT and e.reference == record_ref
         )]
     merge_skills(kb, [Skill(name=exact, evidence=[ev])])
-    pack.confirmations.append(conf)
+    if not same_decision:
+        pack.confirmations.append(conf)
     # Do not keep training unnecessarily once the required level is adjudicated.
     # Commercial evidence, if required, remains a separate unresolved condition.
     required = gap.requirement.required_level
@@ -381,6 +391,18 @@ def export_task(task: Task, path: Path) -> None:
     # Separate envelope with immutable task fingerprint; no KB, answers or credentials.
     data = {"schema_version": VERSION, "kind": "task_envelope",
             "task": task.model_dump(mode="json"), "task_fingerprint": task.fingerprint()}
+    write_atomic(path, json.dumps(data, ensure_ascii=False, indent=2))
+
+
+def export_review_packet(pack: Pack, path: Path) -> None:
+    task, attempt = pack.active_task, pack.pending_attempt
+    if not task or not attempt:
+        raise ValueError("No pending attempt")
+    data = {
+        "schema_version": VERSION, "kind": "review_packet",
+        "task": task.model_dump(mode="json"), "task_fingerprint": task.fingerprint(),
+        "attempt": attempt.model_dump(mode="json"), "attempt_fingerprint": attempt.fingerprint(),
+    }
     write_atomic(path, json.dumps(data, ensure_ascii=False, indent=2))
 
 

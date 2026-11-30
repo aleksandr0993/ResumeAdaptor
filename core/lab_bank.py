@@ -135,6 +135,13 @@ def task_spec(skill: str, stage: int, role: str, variant: int) -> dict:
     )
     if family in BANK:
         prompt, criterion = BANK[family][stage]
+        if stage == 0 and family in {"python", "sql", "pandas"}:
+            scenario += (" Example rows (entity_id, event_id, timestamp, status, amount): "
+                         "(A, 1, 2026-01-01, paid, 10), (B, 2, 2026-01-02, paid, 0), "
+                         "(A, 3, 2026-01-02, paid, 5), (B, 4, 2026-01-03, failed, 20), "
+                         "(A, 5, 2026-01-03, paid, null), (C, 6, 2026-01-04, paid, 15). "
+                         "For this stage treat each input row as a distinct record; add your own duplicate-ID case and explain the policy. "
+                         "Return entity_id, total_amount, paid_count; order by total descending, entity_id ascending.")
     else:
         prompt = (
             f"Define and implement a small, reproducible {skill} exercise at S{stage} "
@@ -157,6 +164,7 @@ def task_spec(skill: str, stage: int, role: str, variant: int) -> dict:
             {"id": "edge_cases", "description": "At least two relevant edge/failure cases with expected and observed behavior."},
             {"id": "reproducibility", "description": "Clear instructions and concrete evidence sufficient to reproduce or inspect the result."},
             {"id": "explanation", "description": "Candidate explains assumptions, limitations and a meaningful trade-off."},
+            {"id": "vacancy_fit", "description": "Reviewer confirms that the exercise tests a relevant part of the actual vacancy requirement, noting any untested specialized conditions."},
         ],
         # Only exact curated skill families can support level adjudication.
         "manual_only": family not in BANK or family != key,
