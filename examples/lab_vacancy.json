@@ -1,0 +1,26 @@
+{
+  "id": null,
+  "title": "Synthetic ML Engineer exercise",
+  "company": "Demo",
+  "requirements": [
+    {
+      "skill": "Python",
+      "importance": "must_have",
+      "context": "Implement reliable data processing",
+      "required_level": "intermediate"
+    },
+    {
+      "skill": "Docker",
+      "importance": "must_have",
+      "context": "Containerize services",
+      "required_level": "beginner"
+    },
+    {
+      "skill": "Airflow",
+      "importance": "nice_to_have",
+      "context": "Production orchestration experience",
+      "commercial_required": true,
+      "min_years": 1
+    }
+  ]
+}
