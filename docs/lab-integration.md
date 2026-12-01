@@ -56,3 +56,25 @@ The local HTML bridge is deliberately small; it is not a second hosted cockpit. 
 ## Scope / limitations
 
 Curated bank covers common Python, SQL, pandas, scikit-learn, Docker, Airflow, Spark, Kubernetes, FastAPI, MLflow, Git, LLM and A/B testing tasks across the three roles. Generic fallback requires a reviewer-specified task and cannot certify. Exercises are synthetic, manually reviewed and do not claim production/commercial experience. No automatic execution of arbitrary code, live Site update, interview-grade prediction, or automatic applications. Local JSON is single-operator storage; concurrent writers and cross-file transaction/recovery are not supported. Keep backups before changing the KB; if a KB write fails after a confirmation is saved, retry the same confirm with the same reviewer and reference; the original decision is reused.
+
+## Browser regression tests
+
+The separate Playwright E2E suite opens the actual offline HTML via a file URL
+and drives its file inputs, controls and JSON downloads. It calls the real CLI
+in a temporary directory with synthetic vacancies and a private temporary KB.
+No network calls from the bridge, uncaught JavaScript errors, or accidental
+promotion of skills are allowed. Review decisions here are fixtures, not real
+assessments.
+
+    python -m pip install playwright
+    python -m playwright install chromium firefox
+    python -m unittest discover -s e2e -v
+    E2E_BROWSER=firefox python -m unittest discover -s e2e -v
+
+Install the regular project dependencies first. On Linux, install browser
+system dependencies if needed with playwright install --with-deps.
+Set E2E_ARTIFACTS=e2e-artifacts to collect Playwright traces, then inspect one
+with python -m playwright show-trace PATH.zip. Do not run these tests against
+personal vacancy files. CI runs both Chromium and Firefox; both jobs and the
+unit job must pass on the PR head before browser verification is claimed.
+The hosted Skill Atlas and Safari/WebKit are not covered by this suite.
