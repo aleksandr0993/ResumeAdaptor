@@ -10,3 +10,4 @@ data/
 !templates/**/*.pdf
 .DS_Store
 hh_tokens.json
+e2e-artifacts/

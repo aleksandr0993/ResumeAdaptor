@@ -36,6 +36,9 @@ from core.vacancy import load_vacancy
 app = typer.Typer(help="ResumeAdaptor — адаптация резюме под вакансии DS/ML")
 console = Console()
 
+from core.lab_cli import app as lab_app
+app.add_typer(lab_app, name="lab")
+
 
 @app.command()
 def ingest(

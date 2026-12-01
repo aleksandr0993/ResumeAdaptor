@@ -92,6 +92,10 @@ python cli.py record-work-evidence Python --years 2 --commercial --reference wor
 
 Регрессионные тесты: python -m unittest discover -s tests -v
 
+## Vacancy Engineering Lab / Skill Atlas
+
+Локальный цикл проверки пробелов: `python cli.py lab start`, `lab next`, `lab submit`, `lab review`, `lab confirm`, `lab status`. Три роли, S0–S5, четыре режима работы, версионированный JSON-обмен и автономный браузерный bridge. См. [инструкцию и ограничения](docs/lab-integration.md). Существующий hosted Skill Atlas не изменён.
+
 ## Структура проекта
 
 ```
