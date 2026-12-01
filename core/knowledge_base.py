@@ -31,14 +31,11 @@ def merge_skills(kb: KnowledgeBase, new_skills: list) -> None:
         skill = item if isinstance(item, Skill) else Skill.model_validate(item)
         existing = kb.find_skill(skill.name)
         if existing:
-            if not existing.confirmed and skill.confirmed:
-                existing.confirmed = True
-            existing.evidence.extend(skill.evidence)
-            level_order = {"beginner": 0, "intermediate": 1, "advanced": 2, "expert": 3}
-            if level_order.get(skill.level.value, 0) > level_order.get(existing.level.value, 0):
-                existing.level = skill.level
-            if skill.years and (not existing.years or skill.years > existing.years):
-                existing.years = skill.years
+            # Do not promote self-reported level, years or the legacy confirmed flag.
+            # The matcher derives verified ability exclusively from structured evidence.
+            for evidence in skill.evidence:
+                if evidence not in existing.evidence:
+                    existing.evidence.append(evidence)
         else:
             kb.skills.append(skill)
 

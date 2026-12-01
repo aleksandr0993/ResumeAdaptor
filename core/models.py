@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 
 class SkillLevel(str, Enum):
+    UNKNOWN = "unknown"
     BEGINNER = "beginner"
     INTERMEDIATE = "intermediate"
     ADVANCED = "advanced"
@@ -26,6 +27,25 @@ class EvidenceSource(str, Enum):
     PORTFOLIO = "portfolio"
     QA = "qa"
     INFERRED = "inferred"
+    ASSESSMENT = "assessment"
+    WORK_VERIFICATION = "work_verification"
+
+
+class AssessmentMode(str, Enum):
+    INDEPENDENT = "independent"
+    AI_ASSISTED = "ai_assisted"
+    UNSPECIFIED = "unspecified"
+
+
+class SkillMatchStatus(str, Enum):
+    VERIFIED = "verified"
+    PARTIAL = "partial"
+    DECLARED = "declared"
+    MENTIONED = "mentioned"
+    UNKNOWN = "unknown"
+
+
+SKILL_LEVEL_ORDER = {level: i for i, level in enumerate(SkillLevel)}
 
 
 class PersonInfo(BaseModel):
@@ -42,12 +62,19 @@ class SkillEvidence(BaseModel):
     source: EvidenceSource
     description: str
     url: Optional[str] = None
+    # Only explicitly recorded human-reviewed evidence can verify a requirement.
+    reference: Optional[str] = None
+    assessment_mode: AssessmentMode = AssessmentMode.UNSPECIFIED
+    verified_level: SkillLevel = SkillLevel.UNKNOWN
+    verified_years: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
+    commercial: bool = False
 
 
 class Skill(BaseModel):
     name: str
-    level: SkillLevel = SkillLevel.INTERMEDIATE
-    confirmed: bool = True
+    level: SkillLevel = SkillLevel.UNKNOWN
+    # Legacy flag retained for deserialization; never used as verification.
+    confirmed: bool = False
     evidence: list[SkillEvidence] = Field(default_factory=list)
     years: Optional[float] = None
 
@@ -99,9 +126,11 @@ class KnowledgeBase(BaseModel):
         return {s.name.lower() for s in self.skills}
 
     def find_skill(self, name: str) -> Optional[Skill]:
-        name_lower = name.lower()
+        from core.skill_names import normalize_skill
+
+        name_lower = normalize_skill(name)
         for skill in self.skills:
-            if skill.name.lower() == name_lower:
+            if normalize_skill(skill.name) == name_lower:
                 return skill
         return None
 
@@ -110,6 +139,9 @@ class VacancyRequirement(BaseModel):
     skill: str
     importance: RequirementImportance = RequirementImportance.MUST_HAVE
     context: str = ""
+    required_level: SkillLevel = SkillLevel.UNKNOWN
+    min_years: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
+    commercial_required: bool = False
 
 
 class Vacancy(BaseModel):
@@ -125,6 +157,10 @@ class Vacancy(BaseModel):
 class SkillMatch(BaseModel):
     requirement: VacancyRequirement
     matched: bool = False
+    status: SkillMatchStatus = SkillMatchStatus.UNKNOWN
+    verified_level: SkillLevel = SkillLevel.UNKNOWN
+    reason: str = ""
+    # Compatibility field, not a statistical probability.
     confidence: float = 0.0
     evidence: list[str] = Field(default_factory=list)
     will_add: bool = False
@@ -134,40 +170,40 @@ class SkillMatch(BaseModel):
 class MatchResult(BaseModel):
     vacancy: Vacancy
     matches: list[SkillMatch] = Field(default_factory=list)
+    # Old serialized applications have version 1 and must be regenerated.
+    coverage_version: int = 1
     coverage_percent: float = 0.0
+    evidence_presence_percent: float = 0.0
     must_have_coverage: float = 0.0
     nice_to_have_coverage: float = 0.0
     skills_to_add: list[str] = Field(default_factory=list)
+    skills_to_develop: list[str] = Field(default_factory=list)
     target_reached: bool = False
 
     def compute_coverage(self) -> None:
-        if not self.matches:
-            self.coverage_percent = 0.0
-            return
+        def verified(m: SkillMatch) -> bool:
+            return m.status == SkillMatchStatus.VERIFIED and m.matched
 
-        must_have = [m for m in self.matches if m.requirement.importance == RequirementImportance.MUST_HAVE]
-        nice_have = [m for m in self.matches if m.requirement.importance == RequirementImportance.NICE_TO_HAVE]
+        def coverage(items: list[SkillMatch]) -> float:
+            return sum(verified(m) for m in items) / len(items) if items else 0.0
 
-        def _coverage(items: list[SkillMatch]) -> float:
-            if not items:
-                return 1.0
-            matched = sum(1 for m in items if m.matched or m.will_add)
-            return matched / len(items)
-
-        self.must_have_coverage = _coverage(must_have)
-        self.nice_to_have_coverage = _coverage(nice_have)
-
-        weights = []
-        scores = []
-        for match in self.matches:
-            weight = 2.0 if match.requirement.importance == RequirementImportance.MUST_HAVE else 1.0
-            score = 1.0 if (match.matched or match.will_add) else 0.0
-            weights.append(weight)
-            scores.append(score)
-
-        total_weight = sum(weights)
-        self.coverage_percent = (sum(w * s for w, s in zip(weights, scores)) / total_weight * 100) if total_weight else 0.0
-        self.skills_to_add = [m.requirement.skill for m in self.matches if m.will_add and not m.matched]
+        must = [m for m in self.matches if m.requirement.importance == RequirementImportance.MUST_HAVE]
+        nice = [m for m in self.matches if m.requirement.importance == RequirementImportance.NICE_TO_HAVE]
+        self.must_have_coverage = coverage(must)
+        self.nice_to_have_coverage = coverage(nice)
+        weights = [2 if m.requirement.importance == RequirementImportance.MUST_HAVE else 1 for m in self.matches]
+        total = sum(weights)
+        self.coverage_percent = (
+            100 * sum(w for m, w in zip(self.matches, weights) if verified(m)) / total
+            if total else 0.0
+        )
+        self.evidence_presence_percent = (
+            100 * sum(w for m, w in zip(self.matches, weights) if m.status != SkillMatchStatus.UNKNOWN) / total
+            if total else 0.0
+        )
+        # Plans never count toward current coverage or get inserted into a resume.
+        self.skills_to_add = []
+        self.skills_to_develop = [m.requirement.skill for m in must + nice if not verified(m)]
 
 
 class TailoredExperience(BaseModel):

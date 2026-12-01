@@ -7,7 +7,7 @@ import httpx
 
 from core.config import Settings, get_settings
 from core.llm import LLMClient
-from core.models import RequirementImportance, Vacancy, VacancyRequirement
+from core.models import RequirementImportance, SkillLevel, Vacancy, VacancyRequirement
 
 
 def _hh_headers(settings: Settings | None = None) -> dict[str, str]:
@@ -75,10 +75,10 @@ def extract_requirements(text: str) -> list[VacancyRequirement]:
     llm = LLMClient()
     system = (
         "Extract job requirements for a data science / ML vacancy. "
-        "Return JSON: {\"requirements\": [{\"skill\": \"...\", \"importance\": \"must_have\"|\"nice_to_have\", \"context\": \"...\"}]}. "
-        "Focus on technical skills, tools, frameworks, and domain knowledge."
+        "Return JSON: {\"requirements\": [{\"skill\": \"...\", \"importance\": \"must_have\"|\"nice_to_have\", \"context\": \"verbatim vacancy excerpt\", \"required_level\": \"unknown\"|\"beginner\"|\"intermediate\"|\"advanced\"|\"expert\", \"min_years\": null, \"commercial_required\": false}]}. "
+        "Extract actual requirements, not every technology mentioned. Preserve explicit proficiency, minimum years and commercial/production experience constraints; never infer them from job title. Use unknown/null/false only when unspecified. Mark mandatory requirements as must_have. Distinguish alternatives in context; do not invent skills."
     )
-    data = llm.complete_json(system, f"Vacancy text:\n\n{text[:8000]}")
+    data = llm.complete_json(system, f"Vacancy text:\n\n{text}")
     requirements = []
     for item in data.get("requirements", []):
         importance_str = item.get("importance", "must_have")
@@ -91,6 +91,9 @@ def extract_requirements(text: str) -> list[VacancyRequirement]:
                 skill=item.get("skill", ""),
                 importance=importance,
                 context=item.get("context", ""),
+                required_level=SkillLevel(item.get("required_level") or "unknown"),
+                min_years=item.get("min_years"),
+                commercial_required=item.get("commercial_required", False),
             )
         )
     return [r for r in requirements if r.skill]

@@ -1,140 +1,154 @@
 from __future__ import annotations
 
-from difflib import SequenceMatcher
-
 from core.config import Settings, get_settings
 from core.models import (
+    AssessmentMode,
+    EvidenceSource,
     KnowledgeBase,
     MatchResult,
     RequirementImportance,
+    SKILL_LEVEL_ORDER,
+    Skill,
+    SkillEvidence,
+    SkillLevel,
     SkillMatch,
+    SkillMatchStatus,
     Vacancy,
+    VacancyRequirement,
 )
+from core.skill_names import contains_skill, normalize_skill
+
+
+def _independent_assessment(e: SkillEvidence) -> bool:
+    return (
+        e.source == EvidenceSource.ASSESSMENT
+        and e.assessment_mode == AssessmentMode.INDEPENDENT
+        and e.verified_level != SkillLevel.UNKNOWN
+        and bool((e.reference or "").strip())
+        and bool(e.description.strip())
+    )
+
+
+def is_declared(e: SkillEvidence) -> bool:
+    return e.source in {EvidenceSource.HH_RESUME, EvidenceSource.OLD_RESUME, EvidenceSource.PORTFOLIO} or (
+        e.source == EvidenceSource.QA
+        and e.description in {"Manually confirmed", "Explicit self-report"}
+    )
+
+
+def is_resume_skill(skill: Skill) -> bool:
+    """An existing explicit claim or independent assessment, not an inference."""
+    return any(is_declared(e) or _independent_assessment(e) for e in skill.evidence)
+
+
+def _requirements(vacancy: Vacancy) -> list[VacancyRequirement]:
+    """Deduplicate aliases without discarding the stricter requirement."""
+    by_key: dict[str, VacancyRequirement] = {}
+    for requirement in vacancy.requirements:
+        key = normalize_skill(requirement.skill)
+        if not key:
+            continue
+        if key not in by_key:
+            by_key[key] = requirement.model_copy(deep=True)
+            continue
+        previous = by_key[key]
+        if requirement.importance == RequirementImportance.MUST_HAVE:
+            previous.importance = RequirementImportance.MUST_HAVE
+        previous.required_level = max(
+            (previous.required_level, requirement.required_level), key=SKILL_LEVEL_ORDER.__getitem__
+        )
+        years = [y for y in (previous.min_years, requirement.min_years) if y is not None]
+        previous.min_years = max(years) if years else None
+        previous.commercial_required |= requirement.commercial_required
+        if requirement.context and requirement.context != previous.context:
+            previous.context = " | ".join(filter(None, (previous.context, requirement.context)))
+    return list(by_key.values())
+
+
+def _match_requirement(req: VacancyRequirement, kb: KnowledgeBase) -> SkillMatch:
+    key = normalize_skill(req.skill)
+    skills = [s for s in kb.skills if normalize_skill(s.name) == key]
+    evidence = [e for s in skills for e in s.evidence]
+    details = [
+        f"{e.source.value}: {e.description}" + (f" [{e.reference or e.url}]" if e.reference or e.url else "")
+        for e in evidence
+    ]
+    assessed = [e.verified_level for e in evidence if _independent_assessment(e)]
+    # Conflicting assessments cannot silently upgrade the verified level.
+    level = min(assessed, key=SKILL_LEVEL_ORDER.__getitem__) if assessed else SkillLevel.UNKNOWN
+    level_ok = bool(assessed) and SKILL_LEVEL_ORDER[level] >= SKILL_LEVEL_ORDER[req.required_level]
+    needs_work = req.min_years is not None or req.commercial_required
+    work_ok = not needs_work or any(
+        e.source == EvidenceSource.WORK_VERIFICATION
+        and bool((e.reference or "").strip())
+        and bool(e.description.strip())
+        and (not req.commercial_required or e.commercial)
+        and (req.min_years is None or (e.verified_years is not None and e.verified_years >= req.min_years))
+        for e in evidence
+    )
+    if level_ok and work_ok:
+        status = SkillMatchStatus.VERIFIED
+        reason = "Independent assessed level and any explicit experience constraints are supported."
+    elif assessed or any(
+        e.source in {EvidenceSource.ASSESSMENT, EvidenceSource.WORK_VERIFICATION}
+        and bool((e.reference or "").strip()) and bool(e.description.strip())
+        for e in evidence
+    ):
+        status = SkillMatchStatus.PARTIAL
+        reasons = []
+        if not level_ok:
+            reasons.append("Independent required level not verified")
+        if not work_ok:
+            reasons.append("Required work experience not verified")
+        reason = "; ".join(reasons)
+    elif any(is_declared(e) for e in evidence):
+        status = SkillMatchStatus.DECLARED
+        reason = "Self-reported; practical level and independence have not been verified."
+    else:
+        mentions = []
+        for exp in kb.experience:
+            if any(normalize_skill(s) == key for s in exp.skills) or contains_skill(
+                " ".join([exp.description] + exp.achievements), req.skill
+            ):
+                mentions.append(f"Mention in experience: {exp.company}")
+        for project in kb.projects:
+            if any(normalize_skill(s) == key for s in project.skills) or contains_skill(
+                " ".join([project.name, project.description] + project.highlights), req.skill
+            ):
+                mentions.append(f"Mention in project: {project.name}")
+        details.extend(mentions)
+        if skills or mentions:
+            status = SkillMatchStatus.MENTIONED
+            reason = "A mention or imported entry is not evidence of ability; it may even be a negation."
+        else:
+            status = SkillMatchStatus.UNKNOWN
+            reason = "No reliable evidence in the knowledge base; ability is unknown."
+    return SkillMatch(
+        requirement=req,
+        matched=status == SkillMatchStatus.VERIFIED,
+        status=status,
+        verified_level=level,
+        confidence=1.0 if status == SkillMatchStatus.VERIFIED else 0.0,
+        evidence=list(dict.fromkeys(details)),
+        reason=reason,
+    )
 
 
 def match_vacancy(
-    vacancy: Vacancy,
-    kb: KnowledgeBase,
-    settings: Settings | None = None,
+    vacancy: Vacancy, kb: KnowledgeBase, settings: Settings | None = None,
 ) -> MatchResult:
     settings = settings or get_settings()
-    result = MatchResult(vacancy=vacancy)
-
-    kb_skills = {s.name.lower(): s for s in kb.skills}
-    exp_skills: set[str] = set()
-    for exp in kb.experience:
-        exp_skills.update(s.lower() for s in exp.skills)
-    for proj in kb.projects:
-        exp_skills.update(s.lower() for s in proj.skills)
-
-    all_known = set(kb_skills.keys()) | exp_skills
-
-    for req in vacancy.requirements:
-        skill_lower = req.skill.lower()
-        matched = False
-        confidence = 0.0
-        evidence: list[str] = []
-
-        if skill_lower in kb_skills:
-            skill = kb_skills[skill_lower]
-            matched = True
-            confidence = 0.9 if skill.confirmed else 0.6
-            evidence = [e.description for e in skill.evidence]
-        else:
-            for known in all_known:
-                ratio = SequenceMatcher(None, skill_lower, known).ratio()
-                if ratio >= 0.85:
-                    matched = True
-                    confidence = 0.75
-                    evidence = [f"Similar to known skill: {known}"]
-                    break
-
-        if not matched:
-            for exp in kb.experience:
-                text = " ".join([exp.description] + exp.achievements).lower()
-                if skill_lower in text or any(skill_lower in s.lower() for s in exp.skills):
-                    matched = True
-                    confidence = 0.7
-                    evidence = [f"Mentioned in experience at {exp.company}"]
-                    break
-
-        result.matches.append(
-            SkillMatch(
-                requirement=req,
-                matched=matched,
-                confidence=confidence,
-                evidence=evidence,
-            )
-        )
-
-    _plan_additions(result, kb, settings)
+    requirements = _requirements(vacancy)
+    result = MatchResult(
+        vacancy=vacancy.model_copy(update={"requirements": requirements}),
+        coverage_version=2,
+        matches=[_match_requirement(req, kb) for req in requirements],
+    )
     result.compute_coverage()
-    result.target_reached = result.coverage_percent >= settings.target_coverage_min * 100
+    # No target-driven skill insertion and no passing with an unverified must-have.
+    result.target_reached = (
+        bool(result.matches)
+        and result.coverage_percent >= settings.target_coverage_min * 100
+        and all(m.matched for m in result.matches if m.requirement.importance == RequirementImportance.MUST_HAVE)
+    )
     return result
-
-
-def _plan_additions(result: MatchResult, kb: KnowledgeBase, settings: Settings) -> None:
-    """Decide which unmatched skills to add to reach 70-80% coverage."""
-    target_min = settings.target_coverage_min
-
-    unmatched = [m for m in result.matches if not m.matched]
-    must_have_unmatched = [m for m in unmatched if m.requirement.importance == RequirementImportance.MUST_HAVE]
-    nice_unmatched = [m for m in unmatched if m.requirement.importance == RequirementImportance.NICE_TO_HAVE]
-
-    priority_list = must_have_unmatched + nice_unmatched
-
-    for match in result.matches:
-        match.will_add = False
-
-    for match in priority_list:
-        result.compute_coverage()
-        if result.coverage_percent / 100 >= target_min:
-            break
-        if result.coverage_percent / 100 >= settings.target_coverage_max:
-            break
-
-        placement = _find_placement(match.requirement.skill, kb)
-        match.will_add = True
-        match.placement = placement
-        match.confidence = 0.5
-
-    result.compute_coverage()
-
-    while result.coverage_percent / 100 > settings.target_coverage_max:
-        removed = False
-        for match in reversed(priority_list):
-            if match.will_add and match.requirement.importance == RequirementImportance.NICE_TO_HAVE:
-                match.will_add = False
-                result.compute_coverage()
-                removed = True
-                if result.coverage_percent / 100 <= settings.target_coverage_max:
-                    break
-        if not removed:
-            break
-
-
-def _find_placement(skill: str, kb: KnowledgeBase) -> str:
-    skill_lower = skill.lower()
-    best_id: str | None = None
-    best_score = -1
-
-    for exp in kb.experience:
-        exp_text = " ".join([exp.position, exp.description] + exp.achievements + exp.skills).lower()
-        score = 0
-        if skill_lower in exp_text:
-            score += 3
-        if any(skill_lower in s.lower() or s.lower() in skill_lower for s in exp.skills):
-            score += 2
-        if any(kw in exp_text for kw in ["ml", "data", "analyst", "engineer", "science", "ai"]):
-            score += 1
-        if score > best_score:
-            best_score = score
-            best_id = exp.id
-
-    if best_id:
-        return f"experience:{best_id}"
-    if kb.experience:
-        return f"experience:{kb.experience[0].id}"
-    if kb.projects:
-        return f"project:{kb.projects[0].id}"
-    return "skills"

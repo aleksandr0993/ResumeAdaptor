@@ -5,6 +5,7 @@ import uuid
 from pathlib import Path
 
 from core.llm import LLMClient
+from core.skill_names import contains_skill
 from core.models import (
     EvidenceSource,
     KnowledgeBase,
@@ -25,7 +26,7 @@ def parse_resume_text(text: str, source: EvidenceSource = EvidenceSource.OLD_RES
     """Parse raw resume text (PDF/DOCX extracted) into structured knowledge base fragment."""
     llm = LLMClient()
     system = (
-        "You extract structured resume data for a data science / ML professional. "
+        "Extract only explicit facts from the resume; do not infer proficiency, achievements or skills. Preserve wording and do not invent facts. "
         "Return JSON with keys: person, skills, experience, projects, education."
     )
     user = f"Extract resume data from this text:\n\n{text[:12000]}"
@@ -37,19 +38,16 @@ def parse_resume_text(text: str, source: EvidenceSource = EvidenceSource.OLD_RES
 
     for skill_data in data.get("skills", []):
         name = skill_data if isinstance(skill_data, str) else skill_data.get("name", "")
-        if not name:
+        if not name or not contains_skill(text, name):
             continue
-        level_str = skill_data.get("level", "intermediate") if isinstance(skill_data, dict) else "intermediate"
-        try:
-            level = SkillLevel(level_str.lower())
-        except ValueError:
-            level = SkillLevel.INTERMEDIATE
+        # An LLM cannot infer a verified proficiency from resume prose.
+        level = SkillLevel.UNKNOWN
         kb.skills.append(
             Skill(
                 name=name,
                 level=level,
-                confirmed=True,
-                evidence=[SkillEvidence(source=source, description=f"Found in {source.value}")],
+                confirmed=False,
+                evidence=[SkillEvidence(source=EvidenceSource.INFERRED, description=f"LLM-extracted mention in {source.value}")],
             )
         )
 
