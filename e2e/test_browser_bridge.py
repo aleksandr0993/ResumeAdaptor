@@ -268,9 +268,16 @@ class BrowserBridgeTests(unittest.TestCase):
         self.assertEqual(kb.projects, [])
         self.assertEqual(len(self.pack(pack_id)["confirmations"]), 1)
         self.page.reload()
-        expect(self.page.locator("#taskSection")).to_be_hidden()
-        expect(self.page.locator("#answer")).to_have_value("")
+        for section in ("taskSection", "attemptSection", "reviewSection", "reviewForm"):
+            expect(self.page.locator("#" + section)).to_be_hidden()
+        for field in ("answer", "disclosure", "artifact", "minutes", "confidence",
+                      "notes", "reviewer", "ref", "feedback", "taskFile", "attemptFile"):
+            expect(self.page.locator("#" + field)).to_have_value("")
+        expect(self.page.locator("#mode")).to_have_value("solo")
+        for field in ("ai", "independent", "defense"):
+            expect(self.page.locator("#" + field)).not_to_be_checked()
         expect(self.page.locator("#attemptInfo")).to_have_text("")
+        expect(self.page.locator("#reviewCriteria select")).to_have_count(0)
 
     def test_mode_and_form_validation(self):
         pack_id, _ = self.start_pack(role="applied_ai_engineer")
